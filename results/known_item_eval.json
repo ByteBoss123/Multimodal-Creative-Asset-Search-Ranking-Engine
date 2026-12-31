@@ -1,0 +1,27 @@
+{
+  "images": 40504,
+  "queries": 2000,
+  "candidates": 50,
+  "vector_search": {
+    "recall@1": 0.093,
+    "recall@10": 0.2975,
+    "recall@10_ci95": [
+      0.2775,
+      0.317
+    ],
+    "mrr@10": 0.1486,
+    "p50_ms": 57.8,
+    "p99_ms": 126.7
+  },
+  "with_reranker": {
+    "recall@1": 0.11,
+    "recall@10": 0.317,
+    "recall@10_ci95": [
+      0.2965,
+      0.337
+    ],
+    "mrr@10": 0.1646,
+    "p50_ms": 59.0,
+    "p99_ms": 128.4
+  }
+}
