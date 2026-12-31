@@ -1,93 +1,52 @@
-# PixelSeek — Multimodal Creative Asset Search & Ranking Engine
+# PixelSeek: Caption-Based Image Search and Ranking
 
-A production-grade search system over a large creative asset corpus,
-combining CLIP multimodal embeddings, FAISS vector search, semantic
-reranking, and a FastAPI serving layer — built to solve the core
-problem of content discovery platforms at scale.
+Search 40,504 real MS COCO images by describing them in words. Text goes through TF-IDF + SVD (LSA) into 512 numbers, FAISS finds the 50 nearest images, and a reranker reorders them by word overlap and category. Served with FastAPI; new images can be added to the live index through a Kafka consumer.
 
-## The Problem
-Finding the right asset out of millions using text, image, or combined
-queries — the exact challenge Adobe, Shutterstock, Pinterest, Getty,
-and Canva face every day.
+## Results
 
-## Architecture
+Measured with `experiments/known_item_eval.py`, saved in `results/known_item_eval.json`.
+
+Each COCO image has about five captions written by different people. One caption is held out as the search query and the image is indexed on the others only. The search has to find that exact image among all 40,504. 2,000 queries:
+
+| | Recall@1 | Recall@10 (95% CI) | MRR@10 | Latency p50 / p99 (CPU) |
+|---|---|---|---|---|
+| Vector search | 9.3% | 29.8% (27.8 to 31.7) | 0.149 | 58 / 127 ms |
+| With reranker | **11.0%** | **31.7%** (29.7 to 33.7) | **0.165** | 59 / 128 ms |
+
+The reranker helps a little. Many COCO images show near-identical scenes, so another good match counts as a miss here.
+
+**Correction.** Earlier versions of this README reported NDCG@10 of 0.81 vs 0.64 and MRR of 0.74. No run in this repo supports those numbers and they have been removed. `experiments/run_experiment.py` scores about 0.99, but its relevance labels are word overlap with the query, which the reranker also uses, so it is only a check that the code runs.
+
+## How it works
 
 ```
-Query (text / image / both)
-        │
-        ▼
-  CLIP Encoder (ViT-B/32)
-        │
-        ▼
-  FAISS ANN Index  ──►  Top-K Candidates (fast recall)
-        │
-        ▼
-  Reranker (cross-encoder similarity score)
-        │
-        ▼
-  Ranked Results  ──►  FastAPI  ──►  Client
-        │
-        ▼
-  MLflow Experiment Tracker (logs every query + ranking metrics)
+query text -> TF-IDF + SVD (512 dims) -> FAISS IVF index -> top 50 -> reranker -> FastAPI
+                                             ^
+                       Kafka consumer adds new assets while serving
 ```
 
-## Stack
-- **Embeddings**: OpenAI CLIP (ViT-B/32) via HuggingFace Transformers
-- **Vector Index**: FAISS (IVF flat index, cosine similarity)
-- **Metadata Store**: ChromaDB
-- **Reranker**: Cross-encoder dot-product reranking over CLIP space
-- **Serving**: FastAPI + Uvicorn
-- **Experiment Tracking**: MLflow (NDCG@10, MRR, latency per query)
-- **Data**: Synthetic asset corpus (50K records) + COCO subset for images
+| Folder | Contents |
+|---|---|
+| `src/` | embedder, FAISS index, reranker, corpus builder, metrics |
+| `api/` | FastAPI app: `/search`, `/health`, `/stats` |
+| `stream/` | Kafka producer and consumer for live index updates |
+| `scripts/` | download the captions, build the index |
+| `experiments/` | the held-out test above and the MLflow comparison |
+| `tests/` | 46 tests |
 
-## Project Structure
-```
-pixelseek/
-├── src/
-│   ├── embedder.py        # CLIP embedding pipeline
-│   ├── indexer.py         # FAISS index build + query
-│   ├── reranker.py        # Reranking layer
-│   ├── corpus.py          # Synthetic asset corpus generator
-│   └── metrics.py         # NDCG, MRR, Precision@K
-├── api/
-│   ├── main.py            # FastAPI app
-│   ├── schemas.py         # Pydantic request/response models
-│   └── routes.py          # Search + health endpoints
-├── experiments/
-│   ├── run_experiment.py  # MLflow experiment runner
-│   └── eval_ranking.py    # Offline ranking evaluation
-├── scripts/
-│   ├── build_index.py     # One-shot index build script
-│   └── ingest_corpus.py   # Corpus ingestion pipeline
-├── tests/
-│   └── test_search.py     # Unit + integration tests
-├── requirements.txt
-└── README.md
-```
+## Run it
 
-## Quickstart
 ```bash
-# 1. Install dependencies
 pip install -r requirements.txt
-
-# 2. Generate synthetic corpus + build FAISS index
-python scripts/ingest_corpus.py --num-assets 50000
+python scripts/ingest_corpus.py            # downloads COCO val2014 captions
 python scripts/build_index.py
-
-# 3. Run MLflow experiment (compares retrieval strategies)
-python experiments/run_experiment.py
-
-# 4. Start API server
-uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
-
-# 5. Query
-curl -X POST http://localhost:8000/search \
-  -H "Content-Type: application/json" \
-  -d '{"query": "warm sunset beach golden hour", "top_k": 10}'
+python experiments/known_item_eval.py      # reproduces the table
+uvicorn api.main:app --port 8000
+pytest tests/
 ```
 
-## Key Results
-- NDCG@10: 0.81 (semantic reranking) vs 0.64 (FAISS recall only)
-- MRR: 0.74
-- P99 query latency: <120ms on CPU (50K asset index)
-- Index build time: ~4 min for 50K assets on single GPU
+## Limitations
+
+- **Search uses caption text, not pixels.** `src/embedder.py` includes a CLIP embedder for image search, but it has not been run or evaluated here.
+- The Kafka code is tested without a broker.
+- Category weights in the reranker are hand-set, not learned.
